@@ -96,11 +96,13 @@ class Style:
             if m is None:
                 return None
             number = m["num"].replace(",", "")
+            if self.money == "tidy":
+                return (m["sym"] or "").strip() + number
             return number.split(".")[0] if self.money == "whole" else number
         text = _CASES[self.case](text)
         text = make_safe(text, self.illegal)
         if self.sep is not None:
-            text = re.sub(r"[\s_\-]+", self.sep, text)
+            text = _separators(text).sub(self.sep, text)
         return text
 
     def describe(self) -> str:
@@ -110,10 +112,21 @@ class Style:
         if self.pad:
             words.append("without leading zeros" if self.pad == 1 else f"as {self.pad} digits")
         if self.money:
-            words.append("in whole units" if self.money == "whole" else "without the symbol")
+            words.append(
+                {"whole": "in whole units", "tidy": "without commas"}.get(
+                    self.money, "without the symbol"
+                )
+            )
         return " ".join(w for w in words if w)
 
 
+def _separators(text: str) -> re.Pattern[str]:
+    """What divides words here. Dots only count when there are no spaces: "The.Long.Hall"."""
+    return _SPACED if any(c.isspace() for c in text) else _DOTTED
+
+
+_SPACED = re.compile(r"[\s_\-]+")
+_DOTTED = re.compile(r"[._\-]+")
 PLAIN = Style()
 
 
@@ -128,9 +141,10 @@ def styles_for(text: str) -> Iterator[Style]:
     if _MONEY.fullmatch(text.strip()):
         yield PLAIN
         yield Style(money="number")
+        yield Style(money="tidy")
         yield Style(money="whole")
         return
-    seps = [None, " ", "_", "-", ""] if re.search(r"[\s_\-]", text) else [None]
+    seps = [None, " ", "_", "-", ""] if _separators(text).search(text) else [None]
     illegal = ["auto", *_ILLEGAL_STYLES] if _ILLEGAL.search(text) else ["auto"]
     cases = list(_CASES) if any(c.isalpha() for c in text) else [""]
     for case in cases:
@@ -512,6 +526,32 @@ class LineText(Source):
 
 
 @dataclass(frozen=True)
+class LineWord(Source):
+    """One word of a line, counted from its end: the surname at the top of a resume."""
+
+    line: int
+    index: int
+
+    def find(self, f: Facts) -> Value | None:
+        if self.line >= len(f.lines):
+            return None
+        line = f.lines[self.line]
+        words = list(re.finditer(r"\S+", line))
+        if -self.index > len(words):
+            return None
+        m = words[self.index]
+        value = _stripped(line, m.start(), m.end(), "inside")
+        return _stripped(line, m.start(), m.start() + len(value.text.rstrip(",.;:")), "inside")
+
+    @property
+    def cost(self) -> float:
+        return 7.5 + 0.8 * min(self.line, 8) + 0.5 * (-self.index - 1)
+
+    def describe(self) -> str:
+        return f"{_ordinal(self.index, 'word')} of {_ordinal(self.line, 'line')} inside the file"
+
+
+@dataclass(frozen=True)
 class BeforeText(Source):
     """The start of a line, up to a known word: "Acme Corp Invoice"."""
 
@@ -858,7 +898,29 @@ def _text_sources(f: Facts, target: str) -> Iterator[Source]:
         return
     for which in ("largest", "first", "last"):
         yield Money(which)
-    wanted = [t.text.lower() for t in tokenize(target)]
+    squashed = _squash(target)
+    for i, line in enumerate(lines[:15]):
+        whole = _squash(line)
+        if len(whole) > 2 and whole in squashed:
+            yield from _around(lines, i, 0)
+        for k in range(1, min(len(line.split()), 3) + 1):
+            yield LineWord(i, -k)
+    plain = [t.text.lower() for t in tokenize(target)]
+    yield from _matching_runs(lines, plain)
+    camel = [t.lower() for t in _CAMEL.findall(target)]
+    if camel != plain:
+        yield from _matching_runs(lines, camel)
+
+
+_CAMEL = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[^\W\d_A-Za-z]+|\d+")
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"[\W_]+", "", text).lower()
+
+
+def _matching_runs(lines: list[str], wanted: list[str]) -> Iterator[Source]:
+    """Places inside the file where a run of the new name's words appears."""
     wanted_set = set(wanted)
     for i, line in enumerate(lines[:CONTEXT_LINES]):
         tokens = tokenize(line)
