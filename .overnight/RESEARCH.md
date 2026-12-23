@@ -1,5 +1,7 @@
 # Research
 
+> **Take a Hint was dropped by the user on 2026-12-22 at night Pacific time, no reason given.** Do not bring it back, and do not pick another file-renaming or file-sorting idea. The table and Gate 1 result below are from the first round and are no longer valid. Phase 1 must be redone with fresh candidates.
+
 ## Friction patterns observed (anonymised: patterns only)
 - Many near-identical document names: same title in different case, trailing spaces, "v2" twice, a doc and its export side by side.
 - "Final / OLD / delete me / print" typed into names by hand as a substitute for structure.
